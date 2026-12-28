@@ -41,17 +41,22 @@ def load_quote():
     return q
 
 
-def pick_hashtags(n=5):
+def pick_hashtags(rng: random.Random, n=5):
     n = min(n, len(HASHTAGS_POOL))
-    return random.sample(HASHTAGS_POOL, n)
+    return rng.sample(HASHTAGS_POOL, n)
 
 
 def build_caption(q: dict) -> str:
     topic = q.get("topic", "").strip()
     topic_line = f"🌿 {topic}\n\n" if topic else ""
 
-    cta = random.choice(CTA_LINES)
-    tags = " ".join(pick_hashtags(5))
+    # Seed by date + verse so re-running the workflow on the same day
+    # produces the identical caption. That makes the duplicate-post
+    # guard in post_to_instagram.py reliable and runs reproducible.
+    seed = f"{q.get('for_date') or q.get('date', '')}:{q.get('reference', '')}"
+    rng = random.Random(seed)
+    cta = rng.choice(CTA_LINES)
+    tags = " ".join(pick_hashtags(rng, 5))
 
     caption = f"""🕉️ Bhagavad Gita Wisdom
 

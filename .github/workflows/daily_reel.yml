@@ -1,11 +1,19 @@
+name: Daily Gita Reel
+
 on:
   workflow_dispatch:
   schedule:
-    # ✅ Runs daily at 6:00 AM IST (00:30 UTC)
+    # 00:30 UTC = 06:00 IST. Note: GitHub often delays scheduled
+    # runs by hours; use workflow_dispatch for an exact-time post.
     - cron: "30 0 * * *"
 
 permissions:
   contents: write
+
+# Never let two runs post at the same time (duplicate reels).
+concurrency:
+  group: daily-gita-reel
+  cancel-in-progress: false
 
 jobs:
   build-reel:
@@ -20,6 +28,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
 
       - name: Install system dependencies
         run: |
@@ -35,12 +44,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install moviepy==1.0.3 pillow numpy imageio imageio-ffmpeg
-          pip install requests python-dotenv
-
-      # ✅ OPTIONAL: only enable if you have this script
-      # - name: Pick today's quote
-      #   run: |
-      #     python scripts/pick_today_quote.py
+          pip install requests
 
       - name: Pick today's quote
         run: |
@@ -48,12 +52,10 @@ jobs:
           python scripts/pick_today_quote.py
 
       - name: Generate caption
-        run: |
-          python scripts/make_caption.py
+        run: python scripts/make_caption.py
 
       - name: Generate reel (Linux)
-        run: |
-          python scripts/make_reel_github_linux.py
+        run: python scripts/make_reel_github_linux.py
 
       - name: Upload reel + caption artifact
         uses: actions/upload-artifact@v4
@@ -62,14 +64,23 @@ jobs:
           path: |
             output/reel.mp4
             output/caption.txt
+            output/today_quote.json
 
+      # Unique filename per day: a fixed reel.mp4 URL gets cached by
+      # GitHub Pages/Fastly and Meta, so Instagram can fetch
+      # yesterday's video. A dated URL is always fresh.
       - name: Prepare GitHub Pages content
         run: |
+          REEL_DATE="$(TZ='Asia/Kolkata' date +%F)"
+          REEL_FILE="reel-${REEL_DATE}.mp4"
+          echo "REEL_FILE=${REEL_FILE}" >> "$GITHUB_ENV"
+          echo "VIDEO_URL=https://sanket7474.github.io/gita-reels/reels/${REEL_FILE}" >> "$GITHUB_ENV"
+
           mkdir -p pages/reels
+          cp output/reel.mp4 "pages/reels/${REEL_FILE}"
           cp output/reel.mp4 pages/reels/reel.mp4
           cp output/caption.txt pages/reels/caption.txt
 
-          # index page
           cat > pages/index.html <<'EOF'
           <!DOCTYPE html>
           <html>
@@ -82,7 +93,6 @@ jobs:
             <h2>Daily Gita Reel</h2>
             <p><a href="reels/reel.mp4">Download Reel</a></p>
             <p><a href="reels/caption.txt">Caption</a></p>
-
             <video controls width="360">
               <source src="reels/reel.mp4" type="video/mp4">
             </video>
@@ -90,31 +100,46 @@ jobs:
           </html>
           EOF
 
-      # 🤖 Deploy using GitHub Actions bot identity
       - name: Deploy to GitHub Pages (gh-pages)
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: pages
           publish_branch: gh-pages
-
-          # Use GitHub Actions bot instead of your personal identity
+          # Single-commit branch: without this, every daily deploy
+          # adds a ~3.7 MB reel.mp4 blob to gh-pages history forever
+          # (421 deploys = ~1.2 GB repo). Orphan deploys keep only
+          # the latest reel.
+          force_orphan: true
           user_name: github-actions[bot]
           user_email: 41898282+github-actions[bot]@users.noreply.github.com
-
           commit_message: "chore: deploy daily reel"
 
-      - name: Wait before uploading to Instagram
-        run: sleep 300   # waits 300 seconds (5 minutes)
+      # Poll until today's dated file is actually live instead of a
+      # blind 5-minute sleep (faster when Pages is quick, and it
+      # fails loudly instead of posting a stale/missing video).
+      - name: Wait for reel URL to go live
+        run: |
+          LOCAL_SIZE="$(stat -c%s output/reel.mp4)"
+          echo "Waiting for ${VIDEO_URL} (${LOCAL_SIZE} bytes)"
+          for attempt in $(seq 1 40); do
+            REMOTE_SIZE="$(curl -sI "${VIDEO_URL}" | awk 'tolower($1)=="content-length:" {print $2}' | tr -d '\r')"
+            if [ "${REMOTE_SIZE}" = "${LOCAL_SIZE}" ]; then
+              echo "✅ Reel URL is live"
+              exit 0
+            fi
+            echo "Attempt ${attempt}: remote size '${REMOTE_SIZE}' != local '${LOCAL_SIZE}', waiting 15s"
+            sleep 15
+          done
+          echo "❌ Reel URL did not go live in time: ${VIDEO_URL}"
+          exit 1
 
+      # No continue-on-error: if posting fails (e.g. token expired)
+      # the run must go red so it is noticed the same day.
+      # APP_ID / APP_SECRET / VIDEO_URL secrets are no longer needed.
       - name: Upload Reel to Instagram
-        continue-on-error: true
         env:
-          APP_ID: ${{ secrets.APP_ID }}
-          APP_SECRET: ${{ secrets.APP_SECRET }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-          VIDEO_URL: ${{ secrets.VIDEO_URL }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-
         run: python scripts/post_to_instagram.py

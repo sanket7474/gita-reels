@@ -1,4 +1,5 @@
 import json
+import os
 import numpy as np
 import random
 from pathlib import Path
@@ -72,45 +73,65 @@ def draw_text_glow(draw, x, y, text, font_obj, alpha=255):
 
     draw.text((x, y), text, font=font_obj, fill=(255, 215, 120, alpha))
 
+def _composite_text(bg, render, alpha):
+    """Render text on its own layer and alpha-composite it.
+
+    Drawing RGBA text directly with ImageDraw does not blend: the
+    alpha is written, not composited, so fade-ins never actually
+    faded (all text was visible from frame 1). Compositing a layer
+    makes the fade timings real.
+    """
+    if alpha <= 0:
+        return
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    render(ImageDraw.Draw(layer, "RGBA"))
+    if alpha < 1:
+        layer.putalpha(layer.getchannel("A").point(lambda a: int(a * alpha)))
+    bg.alpha_composite(layer)
+
+
+def block_height(text, font_obj, max_width=940, line_spacing=26):
+    draw = ImageDraw.Draw(Image.new("RGBA", (W, H)))
+    lines = wrap_lines(draw, text, font_obj, max_width=max_width)
+    heights = []
+    for line in lines:
+        bbox = draw.textbbox((0, 0), line, font=font_obj)
+        heights.append(bbox[3] - bbox[1])
+    return sum(heights) + line_spacing * max(0, len(lines) - 1)
+
+
 # center text block with dynamic line count
-def draw_centered_block(draw, text, font_obj, center_y, alpha, max_width=940, line_spacing=18):
-    lines = wrap_lines(draw, text, font_obj, max_width=max_width)
+def draw_centered_block(bg, text, font_obj, center_y, alpha, max_width=940, line_spacing=18):
+    def render(draw):
+        lines = wrap_lines(draw, text, font_obj, max_width=max_width)
+        heights, widths = [], []
+        for line in lines:
+            bbox = draw.textbbox((0, 0), line, font=font_obj)
+            widths.append(bbox[2] - bbox[0])
+            heights.append(bbox[3] - bbox[1])
+        total_h = sum(heights) + line_spacing * (len(lines) - 1)
+        y = int(center_y - total_h / 2)
+        for i, line in enumerate(lines):
+            x = (W - widths[i]) // 2
+            draw_text_glow(draw, x, y, line, font_obj, alpha=255)
+            y += heights[i] + line_spacing
+    _composite_text(bg, render, alpha)
 
-    heights, widths = [], []
-    for line in lines:
-        bbox = draw.textbbox((0, 0), line, font=font_obj)
-        widths.append(bbox[2] - bbox[0])
-        heights.append(bbox[3] - bbox[1])
 
-    total_h = sum(heights) + line_spacing * (len(lines) - 1)
-    y = int(center_y - total_h / 2)
-
-    for i, line in enumerate(lines):
-        x = (W - widths[i]) // 2
-        draw_text_glow(draw, x, y, line, font_obj, alpha=int(255 * alpha))
-        y += heights[i] + line_spacing
-
-
-# ✅ NEW: stack text dynamically from top
-def draw_block_from_top(draw, text, font_obj, start_y, alpha,
+# stack text dynamically from top
+def draw_block_from_top(bg, text, font_obj, start_y, alpha,
                         max_width=940, line_spacing=26):
+    def render(draw):
+        lines = wrap_lines(draw, text, font_obj, max_width=max_width)
+        y = start_y
+        for line in lines:
+            bbox = draw.textbbox((0, 0), line, font=font_obj)
+            x = (W - (bbox[2] - bbox[0])) // 2
+            draw_text_glow(draw, x, y, line, font_obj, alpha=255)
+            y += (bbox[3] - bbox[1]) + line_spacing
+    _composite_text(bg, render, alpha)
+    return start_y + block_height(text, font_obj, max_width, line_spacing)
 
-    lines = wrap_lines(draw, text, font_obj, max_width=max_width)
-
-    heights, widths = [], []
-    for line in lines:
-        bbox = draw.textbbox((0, 0), line, font=font_obj)
-        widths.append(bbox[2] - bbox[0])
-        heights.append(bbox[3] - bbox[1])
-
-    y = start_y
-
-    for i, line in enumerate(lines):
-        x = (W - widths[i]) // 2
-        draw_text_glow(draw, x, y, line, font_obj, alpha=int(255 * alpha))
-        y += heights[i] + line_spacing
-
-    return y
 
 # Load and resize background image to fit the video dimensions, cropping if necessary
 def load_background():
@@ -138,7 +159,8 @@ def load_background():
     return img
 
 # Pick a random music file from the preferred list or all available MP3 files
-def pick_music_file():
+def pick_music_file(seed: str = ""):
+    rng = random.Random(seed) if seed else random
     preferred = []
     # Check for specifically named music files (Music1.mp3 to Music10.mp3) and prefer them if they exist
     for i in range(1, 11):
@@ -147,16 +169,16 @@ def pick_music_file():
             preferred.append(f)
     # If preferred files are found, choose randomly among them; otherwise, pick from all MP3s in the directory
     if preferred:
-        return random.choice(preferred)
+        return rng.choice(preferred)
 
     mp3s = list(MUSIC_DIR.glob("*.mp3"))
     if not mp3s:
         raise FileNotFoundError("No mp3 files found")
-    return random.choice(mp3s)
+    return rng.choice(mp3s)
 
 # Build the audio clip, ensuring it matches the video duration and has fade in/out
-def build_audio():
-    music_path = pick_music_file()
+def build_audio(seed: str = ""):
+    music_path = pick_music_file(seed)
     audio = AudioFileClip(str(music_path))
 
     if audio.duration >= DURATION:
@@ -173,10 +195,29 @@ def main():
     quote = load_quote()
 
     f_title = font(FONTS / "NotoSans-Regular.ttf", 62)
-    f_sanskrit = font(FONTS / "NotoSansDevanagari-Regular.ttf", 82)
-    f_eng = font(FONTS / "NotoSans-Regular.ttf", 55)
-    f_hin = font(FONTS / "NotoSansDevanagari-Regular.ttf", 60)
+    f_om = font(FONTS / "NotoSansDevanagari-Regular.ttf", 82)
     f_footer = font(FONTS / "NotoSans-Regular.ttf", 34)
+
+    # Auto-fit: long quotes used to overflow the bottom of the frame
+    # and collide with the footer. Shrink the three text blocks
+    # (and gaps) until they fit between the topic and the footer.
+    TEXT_TOP, TEXT_BOTTOM = 470, 1580
+    for scale in (1.0, 0.94, 0.88, 0.82, 0.76, 0.70, 0.64, 0.58):
+        f_sanskrit = font(FONTS / "NotoSansDevanagari-Regular.ttf", int(82 * scale))
+        f_eng = font(FONTS / "NotoSans-Regular.ttf", int(55 * scale))
+        f_hin = font(FONTS / "NotoSansDevanagari-Regular.ttf", int(60 * scale))
+        line_spacing = max(12, int(26 * scale))
+        gap1, gap2 = int(80 * scale), int(110 * scale)
+        total = (
+            block_height(quote["sanskrit"], f_sanskrit, line_spacing=line_spacing)
+            + gap1
+            + block_height(quote["english"], f_eng, line_spacing=line_spacing)
+            + gap2
+            + block_height(quote["hindi"], f_hin, line_spacing=line_spacing)
+        )
+        if TEXT_TOP + total <= TEXT_BOTTOM:
+            break
+    print(f"Text scale: {scale}, block height: {total}px")
 
     bg_base = load_background()
 
@@ -184,37 +225,58 @@ def main():
     #applying fade-in effects to different text elements according to the specified timings
     def make_frame(t):
         bg = bg_base.copy().convert("RGBA")
-        overlay = Image.new("RGBA", (W, H), (0, 0, 0, 55))
+        overlay = Image.new("RGBA", (W, H), (0, 0, 0, 85))
         bg = Image.alpha_composite(bg, overlay)
-        draw = ImageDraw.Draw(bg, "RGBA")
 
-        a_title = fade_alpha(t, 0.2)
-        a_san = fade_alpha(t, 1.2)
-        a_en = fade_alpha(t, 2.7)
-        a_hi = fade_alpha(t, 4.0)
-        a_footer = fade_alpha(t, 5.2)
+        # Hook first: title/topic/Sanskrit are visible from frame 1
+        # (also makes a good cover frame); the rest lands by ~3s so
+        # viewers can actually read before the 12s loop ends.
+        a_title = fade_alpha(t, -0.6)
+        a_san = fade_alpha(t, -0.3)
+        a_en = fade_alpha(t, 1.0)
+        a_hi = fade_alpha(t, 2.0)
+        a_footer = fade_alpha(t, 2.8)
 
         # OM + Topic (unchanged)
-        draw_centered_block(draw, "|| ॐ ||", f_sanskrit, 165, a_title, 400, 0)
-        draw_centered_block(draw, quote["topic"], f_title, 270, a_title, 900, 10)
+        draw_centered_block(bg, "|| ॐ ||", f_om, 165, a_title, 400, 0)
+        draw_centered_block(bg, quote["topic"], f_title, 270, a_title, 900, 10)
 
-        # ✅ Dynamic Flow
-        y = 520
-        y = draw_block_from_top(draw, quote["sanskrit"], f_sanskrit, y, a_san)
-        y += 100
-        y = draw_block_from_top(draw, quote["english"], f_eng, y, a_en)
-        y += 150
-        draw_block_from_top(draw, quote["hindi"], f_hin, y, a_hi)
+        # Dynamic flow, auto-fitted above so it cannot overflow
+        y = TEXT_TOP
+        y = draw_block_from_top(bg, quote["sanskrit"], f_sanskrit, y, a_san,
+                                line_spacing=line_spacing)
+        y += gap1
+        y = draw_block_from_top(bg, quote["english"], f_eng, y, a_en,
+                                line_spacing=line_spacing)
+        y += gap2
+        draw_block_from_top(bg, quote["hindi"], f_hin, y, a_hi,
+                            line_spacing=line_spacing)
         # footer
         footer = f"Bhagavad Gita {quote['reference']}"
-        draw_centered_block(draw, footer, f_footer, 1760, a_footer, 1000, 10)
+        draw_centered_block(bg, footer, f_footer, 1660, a_footer, 1000, 10)
+
+        # Thin gold progress bar: gives the static tail some motion
+        # and signals the loop point.
+        progress = clamp(t / DURATION)
+        ImageDraw.Draw(bg, "RGBA").rectangle(
+            [0, H - 14, int(W * progress), H], fill=(255, 215, 120, 220)
+        )
 
         return np.array(bg.convert("RGB"))
     
+    # RENDER_PREVIEW=1: save frame 0s/3s stills and exit (fast check
+    # of layout/fades without rendering the full video).
+    if os.getenv("RENDER_PREVIEW") == "1":
+        OUTPUT.mkdir(exist_ok=True)
+        for t in (0, 3):
+            Image.fromarray(make_frame(t)).save(OUTPUT / f"preview_{t}s.jpg")
+        print("✅ Preview frames saved to output/preview_0s.jpg, output/preview_3s.jpg")
+        return
+
     # Create the video clip using the make_frame function and set the audio, 
     #then write the final video file with specified encoding and bitrate for good quality while keeping file size reasonable
     clip = VideoClip(make_frame, duration=DURATION)
-    clip = clip.set_audio(build_audio())
+    clip = clip.set_audio(build_audio(f"{quote.get('for_date') or quote.get('date', '')}:{quote.get('reference', '')}"))
 
     OUTPUT.mkdir(exist_ok=True)
     clip.write_videofile(
@@ -222,7 +284,9 @@ def main():
         fps=FPS,
         codec="libx264",
         audio_codec="aac",
-        bitrate="10M"
+        bitrate="6M",
+        preset="medium",
+        threads=2
     )
 
     print("✅ Linux reel generated successfully")
