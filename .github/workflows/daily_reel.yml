@@ -1,11 +1,11 @@
 name: Daily Gita Reel
 
 on:
+  # Triggered daily at 06:00 IST by the Cloudflare Worker
+  # "gita-reels-scheduler" (cron 30 0 * * * UTC), which calls
+  # workflow_dispatch. GitHub's own schedule trigger is disabled
+  # because it often runs hours late.
   workflow_dispatch:
-  schedule:
-    # 00:30 UTC = 06:00 IST. Note: GitHub often delays scheduled
-    # runs by hours; use workflow_dispatch for an exact-time post.
-    - cron: "30 0 * * *"
 
 permissions:
   contents: write
