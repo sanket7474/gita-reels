@@ -14,11 +14,6 @@ Arjun asks what we all ask — *result ki chinta, gussa, overthinking, compariso
 
 📿 **Instagram:** [@dailywisdomgita](https://www.instagram.com/dailywisdomgita) · **Facebook:** [Gita Daily Wisdom](https://www.facebook.com/profile.php?id=900236806515257)
 
-<img src="docs/preview.jpg" alt="Arjun and Krishna in dialogue — a frame from a daily reel" width="360" />
-
-*A frame from the reel: Arjun, bowed with folded hands, asks. Krishna answers.*
-
-</div>
 
 ---
 
