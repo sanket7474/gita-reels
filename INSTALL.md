@@ -100,6 +100,19 @@ Instagram, **v2 mode only**, with `continue-on-error: true`.
 Why: native upload beats Accounts Centre cross-posting (same
 caption/time, logs on failure); FB failure never blocks Instagram.
 
+### `scripts/post_to_youtube.py` + `scripts/get_youtube_refresh_token.py`
+Where: `scripts/`. What: native YouTube Short — OAuth2 refresh-token
+flow + Data API v3 resumable upload (`videos.insert`) of the same
+mp4, title = caption SEO line + `#Shorts`, description = caption,
+duplicate guard (uploads playlist, ~2 quota units), forced-private
+detection. No Google client library, just `requests`. Workflow runs
+it after Facebook, **v2 mode only**, `continue-on-error: true`; if
+the `YT_*` secrets are unset it **skips gracefully (exit 0)** so the
+package works before YouTube setup. The `get_youtube_refresh_token.py`
+helper is run once locally by you to mint the refresh token.
+Why: Shorts is the third native home for the same reel; YouTube
+failure never blocks Instagram/Facebook.
+
 ### `data/dialogue_2027_01.json` … `_03.json` + `data/SCHEMA.md`
 Where: `data/`. What: 90 pre-written dialogue scripts
 (Jan–Mar 2027, theme weeks, real verses, bubble-sized chunks) and
@@ -148,11 +161,67 @@ but the FB step shows red with the reason in its log. Test warning:
 a manual `force_mode=v2` run posts to Instagram AND Facebook for
 real (duplicate guards permitting).
 
+## YouTube Shorts posting (from 1 Jan, v2 mode)
+
+Same reel + caption also uploads natively as a YouTube Short.
+Until you finish this setup the workflow step just logs
+"skipping" and everything else posts normally.
+
+### ⚠️ Read this first: the unverified-project private lock
+
+YouTube locks uploads from **unverified API projects to private** —
+the video uploads fine but stays private no matter what
+`privacyStatus` the script sends, until the project passes
+YouTube's **API audit / compliance review**. This is the #1 reason
+"my YouTube automation uploads but nobody can see it".
+
+To unlock public uploads: submit the **YouTube API Services audit
+form** (developers.google.com/youtube/v3/guides/quota_and_compliance_audits
+— "Requesting an audit" / API compliance form), describing the app:
+one daily Short to your own channel, automated upload of your own
+content. Review typically takes days to a few weeks. Until approved,
+either set secret `YT_PRIVACY=private` (honest state, flip the video
+public manually in YouTube Studio if you want it live) or leave
+`public` — the script detects the forced-private result and warns
+in the log/Discord either way. **Apply for the audit early**; you
+can do it before 1 Jan.
+
+### One-time setup (you do this yourself; never paste secrets in chat)
+
+1. **Google Cloud project**: console.cloud.google.com → create
+   project (e.g. `gita-daily-wisdom`) → APIs & Services → Library →
+   enable **YouTube Data API v3**.
+2. **OAuth consent screen**: APIs & Services → OAuth consent screen
+   → External → app name/support email → add scopes
+   `.../auth/youtube.upload` and `.../auth/youtube.readonly` →
+   **Publish app (In production)**. Do not leave it in Testing:
+   testing-mode refresh tokens expire after 7 days.
+3. **OAuth client**: Credentials → Create credentials → OAuth
+   client ID → **Desktop app**. Note the client ID + secret.
+4. **Refresh token** (local machine):
+   ```
+   pip install requests
+   YT_CLIENT_ID=... YT_CLIENT_SECRET=... python scripts/get_youtube_refresh_token.py
+   ```
+   Sign in with the Google account that owns the YouTube channel,
+   approve, and copy the printed refresh token yourself.
+5. **GitHub secrets** (gita-reels → Settings → Secrets → Actions):
+   `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`, and
+   optionally `YT_PRIVACY` (`public` default / `unlisted` / `private`).
+6. **Request the API audit** (above) so uploads can go public.
+
+Quota: `videos.insert` costs ~1,600 units, default quota is
+10,000 units/day ≈ 6 uploads/day — plenty for 1 Short/day
+(duplicate guard adds ~2 units). Test warning: a manual
+`force_mode=v2` run uploads to Instagram, Facebook AND YouTube
+for real (duplicate guards permitting).
+
 ## Daily flow
 
 Cloudflare Worker 06:00 IST → workflow → date gate →
 (before 2027-01-01: legacy quote reel | from 2027-01-01: pick
 dialogue script → two voices → mix with rotating music → Remotion
 bubble render) → dated mp4 on GitHub Pages → poll live → post to
-@dailywisdomgita → post same reel to Facebook Page (v2 only,
-non-blocking).
+@dailywisdomgita → post same reel to Facebook Page → upload same
+reel as YouTube Short (both v2 only, non-blocking; YouTube skips
+until YT_* secrets are set).

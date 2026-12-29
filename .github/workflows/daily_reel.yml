@@ -212,10 +212,28 @@ jobs:
       # a Facebook failure must never block/fail the Instagram post,
       # but the step log stays visible (red step, green run).
       - name: Upload Reel to Facebook Page
-        if: steps.gate.outputs.mode == 'v2'
+        if: always() && steps.gate.outputs.mode == 'v2'
         continue-on-error: true
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID || '900236806515257' }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: python scripts/post_to_facebook.py
+
+      # Native YouTube Short (same mp4 + caption), v2 mode only,
+      # after Facebook. continue-on-error: a YouTube failure must
+      # never block Instagram/Facebook. If the YT_* secrets are not
+      # set yet the script skips gracefully (exit 0), so the package
+      # works before YouTube setup is done. NOTE: until the Google
+      # Cloud project passes YouTube's API audit, uploads are forced
+      # private (see INSTALL.md).
+      - name: Upload Short to YouTube
+        if: always() && steps.gate.outputs.mode == 'v2'
+        continue-on-error: true
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY: ${{ secrets.YT_PRIVACY || 'public' }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python scripts/post_to_youtube.py

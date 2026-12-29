@@ -12,16 +12,14 @@ Arjun asks what we all ask — *result ki chinta, gussa, overthinking, compariso
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Daily](https://img.shields.io/badge/posts-daily%206%20AM%20IST-F59E0B)
 
-📿 **Instagram:** [@dailywisdomgita](https://www.instagram.com/dailywisdomgita) · **Facebook:** [Gita Daily Wisdom](https://www.facebook.com/profile.php?id=900236806515257)
+📿 **Instagram:** [@dailywisdomgita](https://www.instagram.com/dailywisdomgita) · **Facebook:** [Gita Daily Wisdom](https://www.facebook.com/profile.php?id=900236806515257) · **YouTube:** [@dailywisdomgita](https://www.youtube.com/@dailywisdomgita)
 
 
 ---
 
-</div>
-
 ## What is this?
 
-Every morning at **6 AM IST**, this repo wakes up on its own, picks the day's verse, voices a short Arjun–Krishna dialogue in Hindi, renders an animated reel, and posts it natively to Instagram and Facebook. No manual editing, no daily uploads — a fully scripted pipeline from shloka to published reel in about 25 seconds of video.
+Every morning at **6 AM IST**, this repo wakes up on its own, picks the day's verse, voices a short Arjun–Krishna dialogue in Hindi, renders an animated reel, and posts it natively to Instagram, Facebook, and YouTube Shorts. No manual editing, no daily uploads — a fully scripted pipeline from shloka to published reel in about 25 seconds of video.
 
 It is not a static quote card. Each reel is a small conversation:
 
@@ -52,7 +50,7 @@ Real verses only, genuine Sanskrit, no fabricated shlokas — every script is wr
 - 🎵 **Rotating background music** — a different track each day, kept low and ducked under the voices
 - ✨ **Living scene** — drifting clouds and particles, rotating rays behind Krishna, dawn-to-golden sky, progress bar
 - 📝 **SEO captions** — searchable first line, shloka, meaning, a send-to-a-friend call to action, at most 5 hashtags
-- 📲 **Native posting to Instagram + Facebook** — the same reel uploaded directly to both, never a cross-posted link
+- 📲 **Native posting to Instagram + Facebook + YouTube Shorts** — the same reel uploaded directly to all three, never a cross-posted link
 - 🛡️ **Duplicate guard** — the pipeline checks before posting, so a day never goes out twice
 - 📅 **90-day script bank** — January to March 2027 fully written, one dialogue per day, no verse repeated
 - 🤖 **Zero-touch daily automation** — scheduled, rendered, and published by scripts alone; no manual step in the loop
@@ -68,6 +66,7 @@ flowchart LR
     E --> F["🌐 Published to<br/>GitHub Pages"]
     F --> G["📸 Instagram<br/>@dailywisdomgita"]
     F --> H["📘 Facebook<br/>Gita Daily Wisdom"]
+    E --> I["▶️ YouTube Shorts<br/>same reel, native upload"]
 ```
 
 Python runs the pipeline — choosing the script, generating the voices, mixing music, writing the caption, and posting. Remotion (React + TypeScript) does one job: turning the dialogue, characters, and audio into the animated video. The characters, backgrounds, and scripts are reusable assets, so each day's reel is assembled fresh without any manual work.
@@ -82,7 +81,7 @@ Python runs the pipeline — choosing the script, generating the voices, mixing 
 | Voices | Edge TTS (Hindi) + FFmpeg | Two character voices, temple echo, music ducking, loudness |
 | Video | Remotion · React · TypeScript | Animated 1080×1920 reel — bubbles, motion, scenes |
 | Hosting | GitHub Pages | Serves the rendered reel for the platforms to fetch |
-| Publishing | Instagram Graph API · Facebook Graph API | Native reel upload to both platforms |
+| Publishing | Instagram Graph API · Facebook Graph API · YouTube Data API v3 | Native upload to all three platforms |
 
 ## Verse & theme coverage
 
@@ -114,16 +113,17 @@ gita-reels/
 │   ├── make_dialogue_reel.py # voices, audio mix, render props
 │   ├── make_caption_v2.py    # SEO caption builder
 │   ├── post_to_instagram.py  # native Instagram publishing
-│   └── post_to_facebook.py   # native Facebook Page publishing
+│   ├── post_to_facebook.py   # native Facebook Page publishing
+│   └── post_to_youtube.py    # native YouTube Shorts publishing
 ├── docs/
-│   └── preview.jpg           # a frame from a reel
+│   ├── preview.jpg           # a frame from a reel
+│   └── PRIVACY.md            # privacy policy & terms
 └── INSTALL.md                # setup & operations
 ```
 
 ## Roadmap
 
 - 📚 **April–June 2027 script bank** — the next 90 dialogues, same format, new themes
-- ▶️ **YouTube Shorts** — the same daily reel, one more home
 - 📊 **Insights loop** — weekly look at saves, sends, and watch time to sharpen hooks
 - 🎨 **More scenarios & expressions** — new settings for new kinds of questions
 - 🪔 **Festival specials** — Janmashtami, Gita Jayanti, and other days that deserve their own reel
@@ -140,5 +140,7 @@ gita-reels/
 **राधे राधे 🙏**
 
 Follow the daily verse: [@dailywisdomgita](https://www.instagram.com/dailywisdomgita)
+
+[Privacy Policy & Terms](docs/PRIVACY.md)
 
 </div>
