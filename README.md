@@ -17,6 +17,8 @@ Arjun asks what we all ask — *result ki chinta, gussa, overthinking, compariso
 
 ---
 
+</div>
+
 ## What is this?
 
 Every morning at **6 AM IST**, this repo wakes up on its own, picks the day's verse, voices a short Arjun–Krishna dialogue in Hindi, renders an animated reel, and posts it natively to Instagram and Facebook. No manual editing, no daily uploads — a fully scripted pipeline from shloka to published reel in about 25 seconds of video.
