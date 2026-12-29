@@ -6,6 +6,12 @@ on:
   # workflow_dispatch. GitHub's own schedule trigger is disabled
   # because it often runs hours late.
   workflow_dispatch:
+    inputs:
+      force_mode:
+        description: "auto = legacy before 2027-01-01 IST, v2 from 2027-01-01"
+        type: choice
+        options: [auto, legacy, v2]
+        default: auto
 
 permissions:
   contents: write
@@ -24,40 +30,94 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
+      # v2 dialogue reels start 2027-01-01 IST. Before that the old
+      # static-quote format keeps posting, so this package can be
+      # pushed any time without changing 30-31 Dec posts.
+      - name: Decide mode (legacy before 2027-01-01 IST, v2 from then)
+        id: gate
+        env:
+          FORCE_MODE: ${{ inputs.force_mode }}
+        run: |
+          IST_DATE="$(TZ='Asia/Kolkata' date +%F)"
+          if [ "${FORCE_MODE}" = "legacy" ] || [ "${FORCE_MODE}" = "v2" ]; then
+            MODE="${FORCE_MODE}"
+          elif [ "${IST_DATE}" \< "2027-01-01" ]; then
+            MODE="legacy"
+          else
+            MODE="v2"
+          fi
+          echo "IST date: ${IST_DATE} -> mode: ${MODE}"
+          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+          echo "ist_date=${IST_DATE}" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          # No cache: pip here: setup-python fails when the repo has
-          # no requirements.txt / pyproject.toml to key the cache on
-          # (that is what broke the 29 Dec 2026 06:00 IST run).
+          # cache: pip is safe now that requirements.txt exists in the
+          # repo root (its absence broke the 29 Dec 2026 06:00 run).
+          cache: pip
+
+      - name: Set up Node
+        if: steps.gate.outputs.mode == 'v2'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: remotion/package-lock.json
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            ffmpeg \
-            pango1.0-tools \
-            fonts-noto \
-            fonts-noto-core \
-            fonts-noto-extra
+          sudo apt-get install -y ffmpeg
+          if [ "${{ steps.gate.outputs.mode }}" = "legacy" ]; then
+            sudo apt-get install -y pango1.0-tools fonts-noto fonts-noto-core fonts-noto-extra
+          fi
 
       - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install moviepy==1.0.3 pillow numpy imageio imageio-ffmpeg
-          pip install requests
+        run: pip install -r requirements.txt
 
-      - name: Pick today's quote
-        run: |
-          mkdir -p output
-          python scripts/pick_today_quote.py
+      - name: Install legacy Python dependencies
+        if: steps.gate.outputs.mode == 'legacy'
+        run: pip install moviepy==1.0.3 pillow numpy imageio imageio-ffmpeg
 
-      - name: Generate caption
+      - name: Install Remotion dependencies
+        if: steps.gate.outputs.mode == 'v2'
+        working-directory: remotion
+        run: npm ci
+
+      # Script-only pipeline, no AI generation: dialogue + assets are
+      # pre-made files in data/ and remotion/public/assets/. The only
+      # external service is edge-tts (free Microsoft TTS) for voices.
+      # --- Legacy format (before 2027-01-01): existing repo scripts,
+      # unchanged. Produces output/reel.mp4 + output/caption.txt.
+      - name: Pick today's quote (legacy)
+        if: steps.gate.outputs.mode == 'legacy'
+        run: python scripts/pick_today_quote.py
+
+      - name: Generate caption (legacy)
+        if: steps.gate.outputs.mode == 'legacy'
         run: python scripts/make_caption.py
 
-      - name: Generate reel (Linux)
+      - name: Render reel (legacy static quote)
+        if: steps.gate.outputs.mode == 'legacy'
         run: python scripts/make_reel_github_linux.py
+
+      # --- v2 format (from 2027-01-01) ---
+      - name: Build dialogue audio + Remotion props
+        if: steps.gate.outputs.mode == 'v2'
+        run: python scripts/make_dialogue_reel.py
+
+      - name: Generate caption
+        if: steps.gate.outputs.mode == 'v2'
+        run: python scripts/make_caption_v2.py
+
+      - name: Render reel (Remotion, cloud speech bubble)
+        if: steps.gate.outputs.mode == 'v2'
+        working-directory: remotion
+        run: |
+          npx remotion render GitaReel ../output/reel.mp4 \
+            --props=../output/remotion-props.json
 
       - name: Upload reel + caption artifact
         uses: actions/upload-artifact@v4
@@ -66,6 +126,7 @@ jobs:
           path: |
             output/reel.mp4
             output/caption.txt
+            output/today_dialogue.json
             output/today_quote.json
 
       # Unique filename per day: a fixed reel.mp4 URL gets cached by
@@ -109,7 +170,7 @@ jobs:
           publish_dir: pages
           publish_branch: gh-pages
           # Single-commit branch: without this, every daily deploy
-          # adds a ~3.7 MB reel.mp4 blob to gh-pages history forever
+          # adds a reel.mp4 blob to gh-pages history forever
           # (421 deploys = ~1.2 GB repo). Orphan deploys keep only
           # the latest reel.
           force_orphan: true
@@ -138,10 +199,23 @@ jobs:
 
       # No continue-on-error: if posting fails (e.g. token expired)
       # the run must go red so it is noticed the same day.
-      # APP_ID / APP_SECRET / VIDEO_URL secrets are no longer needed.
       - name: Upload Reel to Instagram
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: python scripts/post_to_instagram.py
+
+      # Native Facebook Page reel (same mp4 + caption), v2 mode only
+      # so 30-31 Dec legacy posts are unchanged and there is time to
+      # regenerate the token with pages_manage_posts. continue-on-error:
+      # a Facebook failure must never block/fail the Instagram post,
+      # but the step log stays visible (red step, green run).
+      - name: Upload Reel to Facebook Page
+        if: steps.gate.outputs.mode == 'v2'
+        continue-on-error: true
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID || '900236806515257' }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: python scripts/post_to_facebook.py
