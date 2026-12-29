@@ -14,6 +14,7 @@ Arjun asks what we all ask — *result ki chinta, gussa, overthinking, compariso
 
 📿 **Instagram:** [@dailywisdomgita](https://www.instagram.com/dailywisdomgita) · **Facebook:** [Gita Daily Wisdom](https://www.facebook.com/profile.php?id=900236806515257) · **YouTube:** [@dailywisdomgita](https://www.youtube.com/@dailywisdomgita)
 
+</div>
 
 ---
 
