@@ -1,7 +1,7 @@
 """Build today's Gita dialogue reel inputs (script-only, no AI generation).
 
 Reads a pre-written entry from data/dialogue_YYYY_MM.json, synthesises the
-two voices with edge-tts, mixes them over rotating background music with
+two voices with Gemini TTS (Arjun Daro, Krishna Riko), edge-tts fallback, mixes them over rotating background music with
 ffmpeg, and writes Remotion props for the cloud speech-bubble render.
 
 Daily pipeline honesty note: the ONLY external service is edge-tts
@@ -25,6 +25,9 @@ Usage:
 
 import argparse
 import asyncio
+import base64
+import urllib.request
+import urllib.error
 import json
 import os
 import subprocess
@@ -41,6 +44,18 @@ GAP_SEC = 0.4  # silence after each scene's voice clip
 VOICES = {
     "arjun": {"voice": "hi-IN-MadhurNeural", "rate": "+8%", "pitch": "+4Hz"},
     "krishna": {"voice": "hi-IN-MadhurNeural", "rate": "-12%", "pitch": "-6Hz"},
+}
+
+# Final voices picked by Sanket 1 Jan 2027 after sample rounds.
+GEMINI_MODEL = os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts")
+GEMINI_VOICES = {"arjun": "Daro", "krishna": "Riko"}
+GEMINI_STYLE = {
+    "arjun": ("Young Indian male, worried and relatable, natural Hindi/Hinglish, "
+              "clear Devanagari pronunciation, no American accent, natural pace."),
+    "krishna": ("Deep but soft gentle warm calm godlike male, loving, "
+                "less authoritative, native Hindi and Sanskrit pronunciation, "
+                "no American accent, medium natural pace between slow narration "
+                "and brisk, brief comfortable pauses."),
 }
 
 
@@ -75,6 +90,71 @@ async def edge_tts_scene(text: str, speaker: str, out: Path) -> None:
     communicate = edge_tts.Communicate(
         text, cfg["voice"], rate=cfg["rate"], pitch=cfg["pitch"])
     await communicate.save(str(out))
+
+
+def gemini_tts_scene(text: str, speaker: str, out: Path) -> None:
+    """Gemini TTS one scene. Raises on any failure; caller falls back."""
+    key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("GEMINI_API_KEY not set")
+    voice = GEMINI_VOICES[speaker]
+    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+           f"{GEMINI_MODEL}:generateContent")
+    # 3.8 schema: voiceConfig.voice; older prebuiltVoiceConfig as retry.
+    for voice_cfg in ({"voice": voice},
+                      {"prebuiltVoiceConfig": {"voiceName": voice}}):
+        body = {
+            "contents": [{"parts": [{
+                "text": text,
+                "speechMetadata": {"style": GEMINI_STYLE[speaker]},
+            }]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "languageCode": "hi-IN",
+                    "voiceConfig": voice_cfg,
+                },
+            },
+        }
+        req = urllib.request.Request(
+            url, data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json",
+                     "x-goog-api-key": key}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                data = json.loads(r.read())
+            break
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="ignore")[:300]
+            if voice_cfg.get("voice") and e.code == 400:
+                continue
+            raise RuntimeError(f"Gemini TTS HTTP {e.code}: {detail}")
+    parts = data["candidates"][0]["content"]["parts"]
+    inline = next(p["inlineData"] for p in parts if "inlineData" in p)
+    raw = base64.b64decode(inline["data"])
+    mime = inline.get("mimeType", "")
+    tmp = out.with_suffix(".gemini")
+    tmp.write_bytes(raw)
+    # Normalise whatever container/PCM Gemini returned to mp3 for mix.
+    cmd = ["ffmpeg", "-y", "-v", "error"]
+    if "L16" in mime or "pcm" in mime.lower():
+        rate = "24000"
+        for tok in mime.replace(";", " ").split():
+            if tok.startswith("rate="):
+                rate = tok.split("=", 1)[1]
+        cmd += ["-f", "s16le", "-ar", rate, "-ac", "1"]
+    cmd += ["-i", str(tmp), "-codec:a", "libmp3lame", "-b:a", "128k", str(out)]
+    subprocess.run(cmd, check=True)
+    tmp.unlink(missing_ok=True)
+
+
+def synth_scene(text: str, speaker: str, out: Path) -> None:
+    try:
+        gemini_tts_scene(text, speaker, out)
+        print(f"  🎙️ Gemini {GEMINI_VOICES[speaker]} ({speaker})")
+    except Exception as e:  # never lose a day's post over TTS
+        print(f"  ⚠️ Gemini TTS failed ({e}); edge-tts fallback")
+        asyncio.run(edge_tts_scene(text, speaker, out))
 
 
 def probe_duration(path: Path) -> float:
@@ -159,7 +239,7 @@ def main() -> None:
             # ~2.2 Hindi words/sec + gap; only for local wiring tests.
             durations.append(round(len(text.split()) / 2.2 + GAP_SEC, 2))
         else:
-            asyncio.run(edge_tts_scene(text, scene["speaker"], clip))
+            synth_scene(text, scene["speaker"], clip)
             durations.append(round(probe_duration(clip) + GAP_SEC, 3))
         print(f"  scene {i} {scene['speaker']}: {durations[-1]:.2f}s")
 

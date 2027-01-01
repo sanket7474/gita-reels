@@ -106,6 +106,8 @@ jobs:
       # --- v2 format (from 2027-01-01) ---
       - name: Build dialogue audio + Remotion props
         if: steps.gate.outputs.mode == 'v2'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python scripts/make_dialogue_reel.py
 
       - name: Generate caption
@@ -212,6 +214,7 @@ jobs:
       # a Facebook failure must never block/fail the Instagram post,
       # but the step log stays visible (red step, green run).
       - name: Upload Reel to Facebook Page
+        id: facebook
         if: always() && steps.gate.outputs.mode == 'v2'
         continue-on-error: true
         env:
@@ -228,6 +231,7 @@ jobs:
       # Cloud project passes YouTube's API audit, uploads are forced
       # private (see INSTALL.md).
       - name: Upload Short to YouTube
+        id: youtube
         if: always() && steps.gate.outputs.mode == 'v2'
         continue-on-error: true
         env:
@@ -237,3 +241,16 @@ jobs:
           YT_PRIVACY: ${{ secrets.YT_PRIVACY || 'public' }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: python scripts/post_to_youtube.py
+
+      - name: Fail run if Facebook or YouTube upload failed
+        if: always() && steps.gate.outputs.mode == 'v2'
+        env:
+          FB_OUTCOME: ${{ steps.facebook.outcome }}
+          YT_OUTCOME: ${{ steps.youtube.outcome }}
+        run: |
+          echo "Facebook outcome: ${FB_OUTCOME}"
+          echo "YouTube outcome: ${YT_OUTCOME}"
+          if [ "${FB_OUTCOME}" = "failure" ] || [ "${YT_OUTCOME}" = "failure" ]; then
+            echo "::error::A platform upload failed (Facebook: ${FB_OUTCOME}, YouTube: ${YT_OUTCOME})"
+            exit 1
+          fi
