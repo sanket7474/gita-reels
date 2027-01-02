@@ -1,7 +1,9 @@
 """Build today's Gita dialogue reel inputs (script-only, no AI generation).
 
 Reads a pre-written entry from data/dialogue_YYYY_MM.json, synthesises the
-two voices with Gemini TTS (Arjun Daro, Krishna Riko), edge-tts fallback, mixes them over rotating background music with
+two voices: pre-generated clips in assets/voice/<date>/scene<i>.mp3 first
+(Jan 2027, Arjun Daro, Krishna Riko, raw voice, no echo), then Gemini TTS,
+then edge-tts fallback, mixes them over rotating background music with
 ffmpeg, and writes Remotion props for the cloud speech-bubble render.
 
 Daily pipeline honesty note: the ONLY external service is edge-tts
@@ -148,7 +150,28 @@ def gemini_tts_scene(text: str, speaker: str, out: Path) -> None:
     tmp.unlink(missing_ok=True)
 
 
-def synth_scene(text: str, speaker: str, out: Path) -> None:
+def pregen_clip(target: date, index: int) -> Path:
+    """Pre-generated raw voice clip for a date/scene, if committed.
+
+    January 2027 clips live at assets/voice/YYYY-MM-DD/scene<index>.mp3
+    (index 0-based, matching entry["scenes"] order). Clips must be RAW
+    voice with no echo/music: Krishna pitch/echo and music are applied
+    later in mix_audio(), same as Gemini/edge-tts clips.
+    """
+    return ROOT / "assets" / "voice" / target.isoformat() / f"scene{index}.mp3"
+
+
+def synth_scene(text: str, speaker: str, out: Path,
+                target: date, index: int) -> None:
+    pregen = pregen_clip(target, index)
+    if pregen.exists() and pregen.stat().st_size > 0:
+        # Normalise container/bitrate so mix sees same mp3 as TTS paths.
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(pregen),
+             "-codec:a", "libmp3lame", "-b:a", "128k", str(out)],
+            check=True)
+        print(f"  🎙️ Pre-generated {pregen.relative_to(ROOT)} ({speaker})")
+        return
     try:
         gemini_tts_scene(text, speaker, out)
         print(f"  🎙️ Gemini {GEMINI_VOICES[speaker]} ({speaker})")
@@ -239,7 +262,9 @@ def main() -> None:
             # ~2.2 Hindi words/sec + gap; only for local wiring tests.
             durations.append(round(len(text.split()) / 2.2 + GAP_SEC, 2))
         else:
-            synth_scene(text, scene["speaker"], clip)
+            # pregen lookup by ENTRY date, so cycled fallback entries reuse their clips
+            synth_scene(text, scene["speaker"], clip,
+                        date.fromisoformat(entry["date"]), i)
             durations.append(round(probe_duration(clip) + GAP_SEC, 3))
         print(f"  scene {i} {scene['speaker']}: {durations[-1]:.2f}s")
 
